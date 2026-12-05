@@ -103,7 +103,7 @@
                 </button>
                 
             </form>
-            <p class="text-center text-[9px] text-slate-400 mt-8 font-medium italic">Powered by SkyOps Solution v3.0</p>
+            <p class="text-center text-[9px] text-slate-400 mt-8 font-medium italic">Powered by SkyOps Solution v3.1</p>
         </div>
     </div>
 
@@ -954,7 +954,7 @@
     <!-- FIREBASE INITIALIZATION MODULE -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInWithEmailAndPassword, signOut, updatePassword, setPersistence, inMemoryPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { initializeAuth, signInWithEmailAndPassword, signOut, updatePassword, inMemoryPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, getDoc, doc, setDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getStorage, ref, uploadBytes, getBlob } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
         import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-functions.js";
@@ -969,7 +969,7 @@
             measurementId: "G-5RXL091ML2"
         };
         const app = initializeApp(firebaseConfig);
-        const auth = getAuth(app);
+        const auth = initializeAuth(app, {persistence: inMemoryPersistence});
         const db = getFirestore(app);
         window.fbDb = db;
         window.fbAuth = auth;
@@ -985,7 +985,6 @@
         const storage = getStorage(app), fn = getFunctions(app, 'asia-southeast2');
         window.fbGetDoc = getDoc;
         window.fbLogin = async (username, password) => {
-            await setPersistence(auth, inMemoryPersistence);
             const u = username.trim().toLowerCase();
             let key;
             if (/^[a-z0-9._-]{1,30}$/.test(u)) {
@@ -996,7 +995,7 @@
             } else { throw Error('Username tidak valid'); }
             const email = key + '@attendance.pt-twa.co.id';
             const result = await signInWithEmailAndPassword(auth,email,password);
-            return (await result.user.getIdTokenResult(true)).claims;
+            return (await result.user.getIdTokenResult()).claims;
         };
         window.fbLogout = () => signOut(auth);
         window.fbChangePassword = p => updatePassword(auth.currentUser,p);
@@ -1294,16 +1293,22 @@
             btn.disabled=true; btn.setAttribute('aria-busy','true'); errorBox.classList.add('hidden-element');
             document.getElementById('login-spinner').classList.remove('hidden-element');
             document.getElementById('login-text').textContent='SEDANG LOGIN...';
-            const slowTimer = setTimeout(()=>{ document.getElementById('login-text').textContent='MENUNGGU SERVER...'; }, 12000);
+            let stage='autentikasi', timedOut=false;
+            const bounded = (promise, ms) => {
+                let timer;
+                return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Object.assign(Error('Timeout '+stage),{code:'app/timeout'})),ms);})]).finally(()=>clearTimeout(timer));
+            };
+            const slowTimer = setTimeout(()=>{ document.getElementById('login-text').textContent='MENUNGGU SERVER...'; }, 8000);
             try {
                 if (typeof window.fbLogin !== 'function') throw Object.assign(Error('Firebase belum siap'), {code:'app/not-ready'});
-                const claims=await window.fbLogin(username,password);
+                const claims=await bounded(window.fbLogin(username,password),20000);
+                stage="profil";
                 document.getElementById('login-text').textContent='MEMUAT PROFIL...';
                 const role=claims.attendanceRole;
                 if(!['admin','news_admin','user'].includes(role)) throw Error('Akses belum dimigrasi');
                 const base=['artifacts',window.fbAppId,'public','data'];
                 if(role==='user') {
-                    const snap=await window.fbGetDoc(window.fbDoc(window.fbDb,...base,'users',String(claims.attendanceId)));
+                    const snap=await bounded(window.fbGetDoc(window.fbDoc(window.fbDb,...base,'users',String(claims.attendanceId))),20000);
                     if(!snap.exists()) throw Error('Profil tidak ditemukan');
                     currentUser={...snap.data(),role:'user'};
                 } else currentUser={id:claims.attendanceId,role,name:role==='admin'?'Administrator':'Admin Berita & Info'};
@@ -1312,12 +1317,15 @@
                 initPostLoginSync(); showView(role==='user'?'user':'admin');
             } catch(err){
                 console.error('Login:',err); currentUser=null;
-                if (typeof window.fbLogout === 'function') await window.fbLogout().catch(()=>{});
+                timedOut = err.code==='app/timeout';
+                if (!timedOut && typeof window.fbLogout === 'function') {
+                    try { await bounded(window.fbLogout(),3000); } catch(e) { timedOut=true; }
+                }
                 postListeners.forEach(stop=>{try{stop();}catch(e){}}); postListeners=[]; stopLogScope(); isPostLoginSyncActive=false;
                 const messages={'auth/user-disabled':'Akun dinonaktifkan. Hubungi Admin.','auth/invalid-credential':'Username atau password tidak sesuai. Gunakan password V3.1.','auth/wrong-password':'Password tidak sesuai.','auth/user-not-found':'Akun tidak ditemukan.','auth/network-request-failed':'Koneksi ke Firebase gagal. Periksa internet.','auth/too-many-requests':'Terlalu banyak percobaan. Tunggu sebelum mencoba kembali.','permission-denied':'Login berhasil, tetapi akses profil ditolak. Hubungi Admin.','app/not-ready':'Server belum siap. Muat ulang halaman dan coba lagi.'};
-                errorBox.textContent=messages[err.code] || (err.message==='Username tidak valid'?'Format username tidak valid.':'Login gagal. Coba lagi atau hubungi Admin.');
+                errorBox.textContent=timedOut ? 'Waktu tunggu '+stage+' habis. Periksa koneksi internet, lalu klik MUAT ULANG untuk mencoba kembali.' : messages[err.code] || (err.message==='Username tidak valid'?'Format username tidak valid.':'Login gagal. Coba lagi atau hubungi Admin.');
                 errorBox.classList.remove('hidden-element');
-            } finally {clearTimeout(slowTimer); btn.disabled=false; btn.removeAttribute('aria-busy'); document.getElementById('login-spinner').classList.add('hidden-element'); document.getElementById('login-text').textContent='LOG IN'; document.getElementById('login-password').value='';}
+            } finally {clearTimeout(slowTimer); btn.disabled=false; btn.removeAttribute('aria-busy'); document.getElementById('login-spinner').classList.add('hidden-element'); document.getElementById('login-text').textContent=timedOut?'MUAT ULANG':'LOG IN'; document.getElementById('login-password').value=''; if(timedOut){btn.type='button';btn.onclick=()=>location.reload();}}
         };
         window.handleLogout = function() {
             clearMedia(); users=[]; window.fbLogout().catch(console.error);
