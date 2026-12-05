@@ -103,7 +103,7 @@
                 </button>
                 
             </form>
-            <p class="text-center text-[9px] text-slate-400 mt-8 font-medium italic">Powered by SkyOps Solution v2.0</p>
+            <p class="text-center text-[9px] text-slate-400 mt-8 font-medium italic">Powered by SkyOps Solution v3.0</p>
         </div>
     </div>
 
@@ -187,11 +187,11 @@
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label class="text-[9px] font-bold text-slate-400 uppercase ml-1">Mulai Tanggal</label>
-                                <input type="date" id="filter-all-start" onchange="renderAllLogs()" class="w-full p-3 bg-slate-50 rounded-xl text-xs font-bold border border-slate-100">
+                                <input type="date" id="filter-all-start" onchange="reloadAdminLogs()" class="w-full p-3 bg-slate-50 rounded-xl text-xs font-bold border border-slate-100">
                             </div>
                             <div>
                                 <label class="text-[9px] font-bold text-slate-400 uppercase ml-1">Sampai Tanggal</label>
-                                <input type="date" id="filter-all-end" onchange="renderAllLogs()" class="w-full p-3 bg-slate-50 rounded-xl text-xs font-bold border border-slate-100">
+                                <input type="date" id="filter-all-end" onchange="reloadAdminLogs()" class="w-full p-3 bg-slate-50 rounded-xl text-xs font-bold border border-slate-100">
                             </div>
                         </div>
                         <div class="flex gap-2">
@@ -747,7 +747,7 @@
                 </div>
                 <div class="pt-4 border-t border-slate-100">
                     <label class="text-[10px] font-black text-blue-600 uppercase mb-2 block">Ubah Password</label>
-                    <input type="text" id="my-profile-password" class="w-full p-4 bg-blue-50 border border-blue-100 rounded-2xl outline-none text-sm font-bold text-slate-800 focus:ring-2 focus:ring-blue-500" placeholder="Password Baru">
+                    <input type="password" id="my-profile-password" class="w-full p-4 bg-blue-50 border border-blue-100 rounded-2xl outline-none text-sm font-bold text-slate-800 focus:ring-2 focus:ring-blue-500" placeholder="Password Baru">
                 </div>
                 <button onclick="saveMyPassword()" class="w-full py-4 gradient-bg text-white rounded-2xl font-black shadow-lg mt-6 active:scale-95 transition-all">SIMPAN PERUBAHAN</button>
             </div>
@@ -814,8 +814,9 @@
                         <input type="text" id="reg-username" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100">
                     </div>
                     <div>
-                        <label class="text-[10px] font-bold text-slate-400 uppercase mb-2 block">Password</label>
-                        <input type="text" id="reg-password" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100">
+                        <label for="reg-password" id="reg-password-label" class="text-[10px] font-bold text-slate-400 uppercase mb-2 block">Password baru</label>
+                        <input type="password" id="reg-password" autocomplete="new-password" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100" placeholder="Password baru">
+                        <p id="reg-password-hint" class="text-[10px] text-slate-500 mt-2"></p>
                     </div>
                 </div>
                 <div>
@@ -953,8 +954,10 @@
     <!-- FIREBASE INITIALIZATION MODULE -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAuth, signInWithEmailAndPassword, signOut, updatePassword, setPersistence, inMemoryPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, getDoc, doc, setDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getStorage, ref, uploadBytes, getBlob } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+        import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-functions.js";
         const appId = 'ecrew-absensi-183ac';
         const firebaseConfig = {
             apiKey: "AIzaSyBiiTUcULMRCM_4FyAX8nSx1Rj1xCdJGSw",
@@ -979,13 +982,34 @@
         window.fbQuery = query;
         window.fbWhere = where;
         window.fbGetDocs = getDocs;
-        window.initFirebaseAuth = async function() {
-            try {
-                await signInAnonymously(auth);
-            } catch (err) {
-                console.error("Anonymous auth error:", err);
-            }
+        const storage = getStorage(app), fn = getFunctions(app, 'asia-southeast2');
+        window.fbGetDoc = getDoc;
+        window.fbLogin = async (username, password) => {
+            await setPersistence(auth, inMemoryPersistence);
+            const u = username.trim().toLowerCase();
+            let key;
+            if (/^[a-z0-9._-]{1,30}$/.test(u)) {
+                key = 'u-' + Array.from(u, c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');
+            } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) {
+                const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(u));
+                key = 'e-' + Array.from(new Uint8Array(digest), c=>c.toString(16).padStart(2,'0')).join('').slice(0,60);
+            } else { throw Error('Username tidak valid'); }
+            const email = key + '@attendance.pt-twa.co.id';
+            const result = await signInWithEmailAndPassword(auth,email,password);
+            return (await result.user.getIdTokenResult(true)).claims;
         };
+        window.fbLogout = () => signOut(auth);
+        window.fbChangePassword = p => updatePassword(auth.currentUser,p);
+        window.fbAccount = (action,data) => httpsCallable(fn,'attendanceAccount')({action,data});
+        window.fbUpload = async (value, folder) => {
+            if (typeof value !== 'string' || !value.startsWith('data:image/')) return value ?? null;
+            const blob = await (await fetch(value)).blob();
+            if (!['image/jpeg','image/png','image/webp'].includes(blob.type) || blob.size > 5*1024*1024) throw Error('Foto tidak valid');
+            const path = 'attendance-media/'+folder+'/'+crypto.randomUUID();
+            await uploadBytes(ref(storage,path),blob,{contentType:blob.type});
+            return path;
+        };
+        window.fbMedia = path => getBlob(ref(storage,path),5*1024*1024);
     </script>
     <script>
         // APP STATE
@@ -1078,34 +1102,36 @@
                 return { status: "offline" };
             }
             if (!window.fbAuth.currentUser) {
-                await window.initFirebaseAuth();
-                if (!window.fbAuth.currentUser) return { status: "unauthenticated" };
+                return { status: "unauthenticated" };
             }
             showMiniSync("MENYIMPAN...");
             const db = window.fbDb;
             const appId = window.fbAppId;
             try {
-                if (action === "saveUser") {
-                    const uRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'users', String(payload.id));
-                    await window.fbSetDoc(uRef, payload, { merge: true });
-                } else if (action === "bulkSaveUsers") {
-                    for (const u of payload) {
-                        const uRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'users', String(u.id));
-                        await window.fbSetDoc(uRef, u, { merge: true });
+                if (action === "saveUser" || action === "bulkSaveUsers") {
+                    for(const u of (action==='saveUser'?[payload]:payload)) {
+                        const data={...u}; data.profilePic=await window.fbUpload(data.profilePic,'directory');
+                        await window.fbAccount('save',data); delete u.password; u.profilePic=data.profilePic;
                     }
                 } else if (action === "saveLog") {
-                    const lRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'logs', String(payload.id));
-                    await window.fbSetDoc(lRef, payload, { merge: true });
+                    if(!payload) throw Error('Tidak ada sesi');
+                    const data=JSON.parse(JSON.stringify(payload));
+                    const folder='logs/'+String(data.userId);
+                    if(data.checkIn && (!data.checkOut || currentUser.role==='admin')) data.checkIn.photo=await window.fbUpload(data.checkIn.photo,folder);
+                    if(data.checkOut){data.checkOut.photo=await window.fbUpload(data.checkOut.photo,folder);data.checkOut.workPhoto=await window.fbUpload(data.checkOut.workPhoto,folder);}
+                    data.userProfilePic = data.userProfilePic?.startsWith('data:') ? null : (data.userProfilePic ?? null);
+                    await window.fbSetDoc(window.fbDoc(db,'artifacts',appId,'public','data','logs',String(data.id)),data);
+                    Object.assign(payload,data);
                 } else if (action === "saveNews") {
-                    const nRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'news', String(payload.id));
-                    await window.fbSetDoc(nRef, payload, { merge: true });
+                    payload.image=await window.fbUpload(payload.image,'news');
+                    await window.fbSetDoc(window.fbDoc(db,'artifacts',appId,'public','data','news',String(payload.id)),payload,{merge:true});
                 } else if (action === "saveGreeting") {
                     const gid = (payload.toId || 'greet') + '_' + Date.now();
                     const gRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'greetings', gid);
                     await window.fbSetDoc(gRef, payload);
                 } else if (action === "deleteUser") {
                     const uRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'users', String(payload.id));
-                    await window.fbDeleteDoc(uRef);
+                    await window.fbAccount("delete",payload);
                 } else if (action === "deleteLog") {
                     const lRef = window.fbDoc(db, 'artifacts', appId, 'public', 'data', 'logs', String(payload.id));
                     await window.fbDeleteDoc(lRef);
@@ -1124,61 +1150,82 @@
             } catch (err) {
                 console.error("Gagal simpan ke Firestore:", err);
                 hideMiniSync();
+                showCustomAlert("Gagal menyimpan: " + (err.message || "Periksa koneksi"));
                 return { status: "error" };
             }
         }
 
         async function initRealtimeSync() {
-            showMiniSync("MEMUAT SISTEM LOGIN...");
-            if (!window.fbAuth || !window.fbDb || typeof window.initFirebaseAuth !== "function") {
-                console.error("Firebase belum terinisialisasi dengan benar.");
-                hideMiniSync();
-                const btnLogin = document.getElementById('btn-login');
-                const loginSpinner = document.getElementById('login-spinner');
-                const loginText = document.getElementById('login-text');
-                if (btnLogin) {
-                    btnLogin.classList.remove('btn-disabled');
-                    if (loginSpinner) loginSpinner.classList.add('hidden-element');
-                    if (loginText) loginText.textContent = "LOG IN";
-                }
-                return;
-            }
-            await window.initFirebaseAuth();
-            if (!window.fbAuth || !window.fbAuth.currentUser) {
-                hideMiniSync();
-                return;
-            }
-            const appId = window.fbAppId;
-            const db = window.fbDb;
-            
-            // FASE 1: HANYA LOAD DATA USER SAAT HALAMAN DIBUKA AGAR LOGIN INSTAN
-            const usersCol = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'users');
-            window.fbOnSnapshot(usersCol, (snapshot) => {
-                users = [];
-                snapshot.forEach(docSnap => users.push(docSnap.data()));
-                
-                hideMiniSync(); // Sembunyikan notifikasi memuat
-
-                // AKTIFKAN TOMBOL LOG IN SETELAH DATA KREDENSIAL SIAP
-                const btnLogin = document.getElementById('btn-login');
-                const loginSpinner = document.getElementById('login-spinner');
-                const loginText = document.getElementById('login-text');
-                
-                if (btnLogin) {
-                    btnLogin.classList.remove('btn-disabled');
-                    if (loginSpinner) loginSpinner.classList.add('hidden-element');
-                    if (loginText) loginText.textContent = "LOG IN";
-                }
-
-                if (currentUser) {
-                    updateUI();
-                    checkBirthdays();
-                    if (adminTab === 'users') renderUserList();
-                    if (adminTab === 'links') renderAdminLinkList();
-                    updateAdminUserDatalist();
-                }
-            });
+            document.getElementById('btn-login').classList.remove('btn-disabled');
+            document.getElementById('login-spinner').classList.add('hidden-element');
+            document.getElementById('login-text').textContent = 'LOG IN';
         }
+        const mediaCache = new Map();
+        let mediaEpoch = 0;
+        function clearMedia(){ mediaEpoch++; for(const p of mediaCache.values()) p.then(u=>URL.revokeObjectURL(u)).catch(()=>{}); mediaCache.clear(); }
+        const mediaObserver = new IntersectionObserver(entries => entries.forEach(async e=>{
+            if(!e.isIntersecting) return;
+            const img=e.target, path=img.getAttribute('src'); mediaObserver.unobserve(img);
+            if(!path || !path.startsWith('attendance-media/') || !currentUser) return;
+            const epoch=mediaEpoch;
+            try { if(!mediaCache.has(path)) mediaCache.set(path,window.fbMedia(path).then(b=>URL.createObjectURL(b)));
+                const url=await mediaCache.get(path); if(epoch===mediaEpoch && img.getAttribute('src')===path) img.src=url;
+            } catch(err){mediaCache.delete(path); console.error('Foto:',err);}
+        }));
+        new MutationObserver(()=>document.querySelectorAll('img[src^="attendance-media/"]').forEach(img=>mediaObserver.observe(img))).observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['src']});
+        let postListeners = [], logListeners = [], logGeneration = 0, logsReady = false;
+        function trackPostListener(ref, callback) {
+            postListeners.push(window.fbOnSnapshot(ref, callback, err => console.error('Sync:', err)));
+        }
+        function stopLogScope() {
+            logGeneration++;
+            logListeners.forEach(stop => stop()); logListeners = [];
+            logsReady = false;
+        }
+        function logCollection() {
+            return window.fbCollection(window.fbDb, 'artifacts', window.fbAppId, 'public', 'data', 'logs');
+        }
+        function dateQuery(ref, start, end, extra = []) {
+            const clauses = [...extra];
+            if (start != null) clauses.push(window.fbWhere('checkIn.timestamp', '>=', start));
+            if (end != null) clauses.push(window.fbWhere('checkIn.timestamp', '<=', end));
+            return clauses.length ? window.fbQuery(ref, ...clauses) : ref;
+        }
+        function refreshLogScope() {
+            stopLogScope();
+            dutyHistory = [...importedBackupLogs];
+            if (!currentUser || currentUser.role === 'news_admin' || (currentUser.role === 'admin' && adminTab !== 'all-logs')) return;
+            const generation = logGeneration, ref = logCollection(), queries = [];
+            if (currentUser.role === 'user') {
+                const own = window.fbWhere('userId', '==', currentUser.id);
+                const today = new Date(); today.setHours(0,0,0,0);
+                // Preserve existing grouped historical views; load full personal history only on request.
+                queries.push(historyFilter === 'daily' ? dateQuery(ref, today.getTime(), null, [own]) : window.fbQuery(ref, own));
+                queries.push(window.fbQuery(ref, own, window.fbWhere('checkOut', '==', null)));
+            } else {
+                const a = document.getElementById('filter-all-start').value, b = document.getElementById('filter-all-end').value;
+                queries.push(dateQuery(ref, a ? new Date(a+'T00:00:00').getTime() : null, b ? new Date(b+'T23:59:59.999').getTime() : null));
+            }
+            const results = new Map();
+            queries.forEach((q,i) => logListeners.push(window.fbOnSnapshot(q, {includeMetadataChanges:true}, snap => {
+                if (generation !== logGeneration) return;
+                results.set(i, {rows:snap.docs.map(d=>d.data()), server:!snap.metadata.fromCache});
+                const merged = new Map();
+                importedBackupLogs.forEach(d=>merged.set(String(d.id),d));
+                results.forEach(r=>r.rows.forEach(d=>merged.set(String(d.id),d)));
+                dutyHistory = [...merged.values()];
+                logsReady = results.size === queries.length && [...results.values()].every(r=>r.server);
+                updateUI();
+                if (currentUser.role === 'admin') renderAllLogs();
+            }, err => {
+                if (generation !== logGeneration) return;
+                logsReady = false; updateUI();
+                console.error('Log query:',err);
+                showCustomAlert('Riwayat gagal disinkronkan. Periksa koneksi atau index Firestore pada console browser.');
+            })));
+            updateUI();
+        }
+        window.reloadAdminLogs = refreshLogScope;
 
         function initPostLoginSync() {
             if (isPostLoginSyncActive) return; // Mencegah double load
@@ -1188,48 +1235,26 @@
             const appId = window.fbAppId;
             const db = window.fbDb;
 
-            // FASE 2: LOAD LOGS, NEWS, CONFIG, GREETINGS (HANYA SETELAH LOGIN BERHASIL)
-            let logsRef = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'logs');
-            let logsQuery = logsRef;
-            
-            // OPTIMASI KECEPATAN: Jika yang login adalah user biasa, server HANYA akan mengirimkan log absen miliknya sendiri. (Super Cepat)
-            if (currentUser && currentUser.role === 'user') {
-                logsQuery = window.fbQuery(logsRef, window.fbWhere("userId", "==", currentUser.id));
-            }
-
-            window.fbOnSnapshot(logsQuery, (snapshot) => {
-                dutyHistory = [];
-                snapshot.forEach(docSnap => dutyHistory.push(docSnap.data()));
-                // Gabungkan kembali data backup lokal jika admin sedang memuat file backup
-                if (importedBackupLogs.length > 0) {
-                    const existingIds = new Set(dutyHistory.map(item => String(item.id)));
-                    importedBackupLogs.forEach(item => {
-                        if (!existingIds.has(String(item.id))) {
-                            dutyHistory.push(item);
-                        }
-                    });
-                }
-                debouncedUpdateUI();
-                if (adminTab === 'all-logs' && currentUser.role !== 'user') renderAllLogs();
-            });
+            if (currentUser.role === 'user') refreshLogScope();
 
             const newsCol = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'news');
-            window.fbOnSnapshot(newsCol, (snapshot) => {
+            trackPostListener(newsCol, (snapshot) => {
                 newsItems = [];
                 snapshot.forEach(docSnap => newsItems.push(docSnap.data()));
                 debouncedUpdateUI();
                 if (adminTab === 'news') renderNewsAdmin();
             });
 
-            const greetingsCol = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'greetings');
-            window.fbOnSnapshot(greetingsCol, (snapshot) => {
+            const greetingsBase = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'greetings');
+            const greetingsCol = currentUser.role==='user' ? window.fbQuery(greetingsBase,window.fbWhere('toId','==',currentUser.id)) : greetingsBase;
+            if(currentUser.role!=='news_admin') trackPostListener(greetingsCol, (snapshot) => {
                 birthdayGreetings = [];
                 snapshot.forEach(docSnap => birthdayGreetings.push(docSnap.data()));
                 checkBirthdays();
             });
 
             const settingsCol = window.fbCollection(db, 'artifacts', appId, 'public', 'data', 'settings');
-            window.fbOnSnapshot(settingsCol, (snapshot) => {
+            trackPostListener(settingsCol, (snapshot) => {
                 snapshot.forEach(docSnap => {
                     const data = docSnap.data();
                     if (docSnap.id === 'config' && data.schedule) {
@@ -1257,53 +1282,35 @@
 
         window.syncWithCloud = function() {
             showMiniSync("SINKRONISASI MANUAL...");
+            refreshLogScope();
             setTimeout(hideMiniSync, 1000);
         };
 
-        window.handleLogin = function() {
-            const uInput = document.getElementById('login-username').value;
-            const pInput = document.getElementById('login-password').value;
-            const errorBox = document.getElementById('login-error');
-            
-            const cleanUser = String(uInput).trim();
-            const cleanPass = String(pInput).trim();
-
-            if (cleanUser === 'admin' && cleanPass === 'TWA119-021') {
-                currentUser = { id: 'admin-001', role: 'admin', name: 'Administrator' };
-                initPostLoginSync();
-                showView('admin');
-            } else if (cleanUser === 'news' && cleanPass === 'news119-021') {
-                currentUser = { id: 'news-admin-001', role: 'news_admin', name: 'Admin Berita & Info' };
-                initPostLoginSync();
-                showView('admin');
-            } else {
-                if (users.length === 0) {
-                    errorBox.textContent = "Sistem sedang mengunduh data kredensial, harap tunggu sebentar...";
-                    errorBox.classList.remove('hidden-element');
-                    setTimeout(() => errorBox.classList.add('hidden-element'), 2500);
-                    return;
-                }
-
-                const foundUser = users.find(u => {
-                    const sheetUser = u.username ? String(u.username).trim() : "";
-                    const sheetPass = u.password ? String(u.password).trim() : "";
-                    return sheetUser === cleanUser && sheetPass === cleanPass;
-                });
-                
-                if (foundUser) {
-                    currentUser = { role: 'user', ...foundUser };
-                    initPostLoginSync(); // Panggil sisa data absensi dan berita
-                    showView('user');
-                } else {
-                    errorBox.textContent = "Username atau password salah!";
-                    errorBox.classList.remove('hidden-element');
-                    setTimeout(() => errorBox.classList.add('hidden-element'), 3000);
-                }
-            }
+        window.handleLogin = async function() {
+            const btn=document.getElementById('btn-login'), errorBox=document.getElementById('login-error');
+            if(btn.disabled) return; btn.disabled=true; errorBox.classList.add('hidden-element');
+            try {
+                const claims=await window.fbLogin(document.getElementById('login-username').value,document.getElementById('login-password').value);
+                const role=claims.attendanceRole;
+                if(!['admin','news_admin','user'].includes(role)) throw Error('Akses belum dimigrasi');
+                const base=['artifacts',window.fbAppId,'public','data'];
+                if(role==='user') {
+                    const snap=await window.fbGetDoc(window.fbDoc(window.fbDb,...base,'users',String(claims.attendanceId)));
+                    if(!snap.exists()) throw Error('Profil tidak ditemukan');
+                    currentUser={...snap.data(),role:'user'};
+                } else currentUser={id:claims.attendanceId,role,name:role==='admin'?'Administrator':'Admin Berita & Info'};
+                const col=window.fbCollection(window.fbDb,...base,role==='admin'?'users':'directory');
+                if(role!=='news_admin') trackPostListener(col,snap=>{users=snap.docs.map(d=>d.data()); if(currentUser?.role==='user'){users=users.filter(u=>u.id!=currentUser.id); users.push(currentUser);} if(currentUser){updateUI();checkBirthdays();if(role==='admin'){renderUserList();updateAdminUserDatalist();}}});
+                initPostLoginSync(); showView(role==='user'?'user':'admin');
+            } catch(err){ console.error(err); currentUser=null; await window.fbLogout().catch(()=>{}); errorBox.textContent='Login gagal. Periksa username/password atau hubungi admin untuk migrasi akun.'; errorBox.classList.remove('hidden-element'); }
+            finally {btn.disabled=false; document.getElementById('login-password').value='';}
         };
-
         window.handleLogout = function() {
+            clearMedia(); users=[]; window.fbLogout().catch(console.error);
             if (timerInterval) clearInterval(timerInterval);
+            stopLogScope(); postListeners.forEach(stop=>stop()); postListeners=[];
+            dutyHistory=[]; importedBackupLogs=[]; pendingBackupData=[]; newsItems=[]; birthdayGreetings=[];
+            clearTimeout(updateUITimeout); historyFilter='daily';
             currentUser = null;
             document.getElementById('login-username').value = "";
             document.getElementById('login-password').value = "";
@@ -1676,7 +1683,13 @@
         };
 
         window.setAdminTab = function(tab) {
+            const previousTab = adminTab;
             adminTab = tab;
+            if (tab === 'all-logs' && previousTab !== tab) {
+                const a=document.getElementById('filter-all-start'), b=document.getElementById('filter-all-end');
+                if (!a.value && !b.value && !importedBackupLogs.length) { const d=new Date(); const local=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10); a.value=local; b.value=local; }
+                refreshLogScope();
+            } else if (previousTab === 'all-logs' && tab !== 'all-logs') { stopLogScope(); dutyHistory=[]; }
             ['users', 'all-logs', 'news', 'links', 'worklists', 'config', 'backup'].forEach(t => {
                 const btn = document.getElementById("admin-tab-" + t),
                       sec = document.getElementById("admin-section-" + t);
@@ -1745,7 +1758,7 @@
                 // Tarik data penuh sekali jalan dari Firestore agar seluruh absen ter-backup lengkap
                 if (window.fbDb && window.fbGetDocs && window.fbAuth && window.fbAuth.currentUser) {
                     const logsRef = window.fbCollection(window.fbDb, 'artifacts', window.fbAppId, 'public', 'data', 'logs');
-                    const snap = await window.fbGetDocs(logsRef);
+                    const snap = await window.fbGetDocs(backupMode === 'range' ? dateQuery(logsRef,startLimit,endLimit) : logsRef);
                     snap.forEach(docSnap => allLogs.push(docSnap.data()));
                 } else {
                     allLogs = [...dutyHistory];
@@ -1893,21 +1906,7 @@
             const banner = document.getElementById('local-backup-banner');
             if (banner) banner.classList.add('hidden-element');
 
-            // Refresh tampilan dengan menarik ulang data live saat ini
-            if (window.fbDb && window.fbGetDocs && window.fbAuth && window.fbAuth.currentUser) {
-                const logsRef = window.fbCollection(window.fbDb, 'artifacts', window.fbAppId, 'public', 'data', 'logs');
-                window.fbGetDocs(logsRef).then(snap => {
-                    dutyHistory = [];
-                    snap.forEach(docSnap => dutyHistory.push(docSnap.data()));
-                    if (adminTab === 'all-logs') renderAllLogs();
-                }).catch(() => {
-                    dutyHistory = dutyHistory.filter(item => !importedIds.has(String(item.id)));
-                    if (adminTab === 'all-logs') renderAllLogs();
-                });
-            } else {
-                dutyHistory = dutyHistory.filter(item => !importedIds.has(String(item.id)));
-                if (adminTab === 'all-logs') renderAllLogs();
-            }
+            refreshLogScope();
         };
 
         window.restoreBackupToCloud = function() {
@@ -2148,7 +2147,7 @@
             document.getElementById('filter-all-name').value = "";
             document.getElementById('filter-all-start').value = "";
             document.getElementById('filter-all-end').value = "";
-            renderAllLogs();
+            refreshLogScope();
         };
 
         function renderAdminWorkLists() {
@@ -2274,7 +2273,7 @@
             }
 
             if (newUsers.length > 0) {
-                await callCloud("bulkSaveUsers", newUsers);
+                if((await callCloud("bulkSaveUsers", newUsers)).status!=="success") return;
                 renderUserList();
                 closeBulkImport();
                 document.getElementById('success-msg').textContent = newUsers.length + ' data karyawan berhasil diimport!';
@@ -2339,6 +2338,9 @@
             divSel.innerHTML = availableDivisions.map(d => '<option>' + d + '</option>').join('') + '<option value="manual">Tambah Manual...</option>';
 
             document.getElementById('edit-user-id').value = userId || "";
+            document.getElementById("reg-password-label").textContent = userId ? "Reset password (opsional)" : "Password awal";
+            document.getElementById("reg-password-hint").textContent = userId ? "Password lama tidak dapat dilihat. Kosongkan jika tidak ingin mengganti password." : "Masukkan password awal minimal 6 karakter.";
+            document.getElementById("reg-password").placeholder = userId ? "Password baru (opsional)" : "Minimal 6 karakter";
             document.getElementById('reg-name').value = "";
             document.getElementById('reg-dob').value = "";
             document.getElementById('reg-rank').value = "Capt";
@@ -2385,7 +2387,7 @@
                     document.getElementById('reg-division').value = u.divisi;
                     document.getElementById('reg-email').value = u.email;
                     document.getElementById('reg-username').value = u.username;
-                    document.getElementById('reg-password').value = u.password;
+                    document.getElementById('reg-password').value = "";
                     
                     if (u.signature) {
                         document.getElementById('reg-signature').value = u.signature;
@@ -2407,6 +2409,7 @@
             modal.classList.remove('hidden-element');
         };
         window.closeUserForm = function() {
+            document.getElementById('reg-password').value = "";
             document.getElementById('user-form-modal').classList.add('hidden-element');
         };
 
@@ -2463,7 +2466,7 @@
                 pass = document.getElementById('reg-password').value;
             const signatureUrl = document.getElementById('reg-signature').value.trim();
             
-            if (!name || !rank || !jabatan || !divisi || !user || !pass) {
+            if (!name || !rank || !jabatan || !divisi || !user || (!id && !pass)) {
                 showCustomAlert("Form belum lengkap, Wajib diisi!");
                 return;
             }
@@ -2473,13 +2476,16 @@
                 email, username: user, password: pass, profilePic: profilePicBase64, signature: signatureUrl
             };
             
-            const existingIndex = users.findIndex(u => u.id == data.id);
-            if(existingIndex > -1) users[existingIndex] = data;
-            else users.push(data);
-
-            closeUserForm();
-            renderUserList();
-            await callCloud("saveUser", data);
+            if (pass && pass.length < 6) { showCustomAlert("Password minimal 6 karakter."); return; }
+            const save = async () => {
+                if (!pass) delete data.password;
+                if ((await callCloud("saveUser", data)).status !== "success") return;
+                document.getElementById("reg-password").value = "";
+                closeUserForm(); renderUserList();
+                showCustomAlert(pass && id ? "Data dan password baru berhasil disimpan." : "Data karyawan berhasil disimpan.");
+            };
+            if (id && pass) { askConfirm("Ganti password karyawan ini? Password sebelumnya tidak akan berlaku untuk akun V3.1.", save); return; }
+            await save();
         }
 
         window.handleDeleteUser = function() {
@@ -2495,6 +2501,7 @@
         };
 
         window.openForm = function(mode) {
+            if (!logsReady) { showCustomAlert("Tunggu sinkronisasi absensi selesai."); return; }
             currentMode = mode;
             workPhotoBase64 = null;
             document.getElementById('main-actions').classList.add('hidden-element');
@@ -2637,7 +2644,9 @@
             if (container) container.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
 
-        async function submitAttendance() {
+        let attendanceSubmitting=false;
+        async function submitAttendance(){if(attendanceSubmitting)return;attendanceSubmitting=true;const b=document.getElementById("btn-submit");b.disabled=true;try{await submitAttendanceImpl();}finally{attendanceSubmitting=false;b.disabled=false;}}
+        async function submitAttendanceImpl() {
             if (!capturedPhoto) { showFormError("Ambil foto selfie!"); return; }
             const wt = document.getElementById('type-of-work').value, da = document.getElementById('duty-as').value;
             if (!wt || !da) { showFormError("Tipe Pekerjaan dan Peran Tugas wajib diisi!"); return; }
@@ -2694,7 +2703,7 @@
                 }
 
                 currentSession = {
-                    id: 'F-' + now.toString().slice(-6),
+                    id: 'F-' + crypto.randomUUID(),
                     userId: currentUser.id,
                     userName: formattedName,
                     userPosition: currentUser.jabatan,
@@ -2717,7 +2726,7 @@
                 };
                 dutyHistory.push(currentSession);
                 document.getElementById('success-msg').textContent = "Anda Berhasil Melakukan Check in - Selamat Bekerja😀";
-                speakNotification("Berhasil, anda telah check in.");
+                
             } else {
                 const remarksValue = document.getElementById('remarks').value.trim();
                 // Check Out: Remarks (Laporan Pekerjaan) wajib diisi (hari Minggu maupun hari biasa)
@@ -2792,13 +2801,12 @@
                     currentSession = active;
                 }
                 document.getElementById('success-msg').textContent = "Anda Berhasil Check Out Selamat Istirahat & Hati-hati di Jalan😊👋🏼";
-                speakNotification("Berhasil, anda check out. Hati-hati di jalan ya.");
+                
             }
             
-            updateUI();
-            document.getElementById('success-modal').classList.remove('hidden-element');
-            closeForm();
-            await callCloud("saveLog", currentSession);
+            const result=await callCloud("saveLog", currentSession);
+            if(result.status!=="success"){refreshLogScope();return;}
+            updateUI(); document.getElementById('success-modal').classList.remove('hidden-element'); closeForm();
         }
 
         function calculateOvertimeDuration(now) {
@@ -2833,7 +2841,7 @@
         }
 
         window.setHistoryFilter = function(f) {
-            historyFilter = f;
+            if (historyFilter !== f) { historyFilter = f; refreshLogScope(); }
             ['daily', 'weekly', 'monthly', 'yearly'].forEach(t => {
                 const el = document.getElementById("tab-" + t);
                 if (el) el.classList.toggle('active', t === f);
@@ -2878,6 +2886,7 @@
             const inBtn = document.getElementById('btn-open-checkin'), outBtn = document.getElementById('btn-open-checkout'),
                   badge = document.getElementById('working-badge'), banner = document.getElementById('status-banner');
             if (!inBtn) return;
+            if (currentUser?.role === 'user' && !logsReady) { inBtn.classList.add('btn-disabled'); outBtn.classList.add('btn-disabled'); return; }
             
             const userActiveSession = dutyHistory.find(s => s.userId == (currentUser?.id || "") && s.checkOut === null);
             isWorking = !!userActiveSession;
@@ -2996,7 +3005,7 @@
             document.getElementById('my-profile-division').textContent = currentUser.divisi;
             document.getElementById('my-profile-email').textContent = currentUser.email || '-';
             document.getElementById('my-profile-username').textContent = currentUser.username;
-            document.getElementById('my-profile-password').value = currentUser.password;
+            document.getElementById('my-profile-password').value = "";
             document.getElementById('my-profile-dob').textContent = currentUser.dob ? new Date(currentUser.dob).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }) : '-';
             
             const picCont = document.getElementById('my-profile-pic');
@@ -3009,18 +3018,11 @@
         window.closeMyProfile = function() { document.getElementById('my-profile-modal').classList.add('hidden-element'); };
 
         async function saveMyPassword() {
-            const newPass = document.getElementById('my-profile-password').value;
-            if (!newPass.trim()) return;
-            const idx = users.findIndex(u => u.id == currentUser.id);
-            if (idx !== -1) {
-                users[idx].password = newPass; currentUser.password = newPass;
-                await callCloud("saveUser", users[idx]);
-                document.getElementById('my-profile-password').value = "";
-                showCustomAlert("Password berhasil diubah. Silakan gunakan password baru ini untuk login berikutnya.");
-                closeMyProfile();
-            }
+            const input=document.getElementById('my-profile-password');
+            if(input.value.length<12){showCustomAlert('Password minimal 12 karakter.');return;}
+            try {await window.fbChangePassword(input.value);input.value='';closeMyProfile();showCustomAlert('Password berhasil diubah.');}
+            catch(e){showCustomAlert('Gagal mengubah password. Login ulang dan coba lagi.');}
         }
-
         window.handleProfilePhoto = function(input) {
             const file = input.files[0];
             if (file) {
@@ -3372,6 +3374,7 @@
         };
 
         window.printFilteredLogs = function() {
+            if (!logsReady && !importedBackupLogs.length) { showCustomAlert("Tunggu sinkronisasi riwayat selesai."); return; }
             const nameQuery = document.getElementById('filter-all-name').value.toLowerCase(),
                 startVal = document.getElementById('filter-all-start').value,
                 endVal = document.getElementById('filter-all-end').value;
@@ -3496,11 +3499,7 @@
             const manifestLink = document.getElementById('pwa-manifest');
             if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
             
-            if ('serviceWorker' in navigator) {
-                const swCode = `self.addEventListener('install', (e) => { self.skipWaiting(); }); self.addEventListener('activate', (e) => { e.waitUntil(clients.claim()); }); self.addEventListener('fetch', (e) => { if (e.request.mode === 'navigate') { e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); } });`;
-                const swBlob = new Blob([swCode], {type: 'application/javascript'});
-                navigator.serviceWorker.register(URL.createObjectURL(swBlob)).then(registration => { registration.update(); }).catch(console.warn);
-            }
+            // Test page: do not register a service worker over the production app.
         }
 
         window.addEventListener('beforeinstallprompt', (e) => {
