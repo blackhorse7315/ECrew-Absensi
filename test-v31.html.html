@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -815,8 +814,9 @@
                         <input type="text" id="reg-username" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100">
                     </div>
                     <div>
-                        <label class="text-[10px] font-bold text-slate-400 uppercase mb-2 block">Password</label>
-                        <input type="password" id="reg-password" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100">
+                        <label for="reg-password" id="reg-password-label" class="text-[10px] font-bold text-slate-400 uppercase mb-2 block">Password baru</label>
+                        <input type="password" id="reg-password" autocomplete="new-password" class="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-bold border border-slate-100" placeholder="Password baru">
+                        <p id="reg-password-hint" class="text-[10px] text-slate-500 mt-2"></p>
                     </div>
                 </div>
                 <div>
@@ -987,8 +987,14 @@
         window.fbLogin = async (username, password) => {
             await setPersistence(auth, inMemoryPersistence);
             const u = username.trim().toLowerCase();
-            if (!/^[a-z0-9._-]{1,30}$/.test(u)) throw Error('Username tidak valid');
-            const email = 'u-' + Array.from(u, c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('') + '@attendance.pt-twa.co.id';
+            let key;
+            if (/^[a-z0-9._-]{1,30}$/.test(u)) {
+                key = 'u-' + Array.from(u, c=>c.charCodeAt(0).toString(16).padStart(2,'0')).join('');
+            } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u)) {
+                const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(u));
+                key = 'e-' + Array.from(new Uint8Array(digest), c=>c.toString(16).padStart(2,'0')).join('').slice(0,60);
+            } else { throw Error('Username tidak valid'); }
+            const email = key + '@attendance.pt-twa.co.id';
             const result = await signInWithEmailAndPassword(auth,email,password);
             return (await result.user.getIdTokenResult(true)).claims;
         };
@@ -2332,6 +2338,9 @@
             divSel.innerHTML = availableDivisions.map(d => '<option>' + d + '</option>').join('') + '<option value="manual">Tambah Manual...</option>';
 
             document.getElementById('edit-user-id').value = userId || "";
+            document.getElementById("reg-password-label").textContent = userId ? "Reset password (opsional)" : "Password awal";
+            document.getElementById("reg-password-hint").textContent = userId ? "Password lama tidak dapat dilihat. Kosongkan jika tidak ingin mengganti password." : "Masukkan password awal minimal 6 karakter.";
+            document.getElementById("reg-password").placeholder = userId ? "Password baru (opsional)" : "Minimal 6 karakter";
             document.getElementById('reg-name').value = "";
             document.getElementById('reg-dob').value = "";
             document.getElementById('reg-rank').value = "Capt";
@@ -2400,6 +2409,7 @@
             modal.classList.remove('hidden-element');
         };
         window.closeUserForm = function() {
+            document.getElementById('reg-password').value = "";
             document.getElementById('user-form-modal').classList.add('hidden-element');
         };
 
@@ -2466,8 +2476,16 @@
                 email, username: user, password: pass, profilePic: profilePicBase64, signature: signatureUrl
             };
             
-            if((await callCloud("saveUser", data)).status!=="success") return;
-            closeUserForm(); renderUserList();
+            if (pass && pass.length < 6) { showCustomAlert("Password minimal 6 karakter."); return; }
+            const save = async () => {
+                if (!pass) delete data.password;
+                if ((await callCloud("saveUser", data)).status !== "success") return;
+                document.getElementById("reg-password").value = "";
+                closeUserForm(); renderUserList();
+                showCustomAlert(pass && id ? "Data dan password baru berhasil disimpan." : "Data karyawan berhasil disimpan.");
+            };
+            if (id && pass) { askConfirm("Ganti password karyawan ini? Password sebelumnya tidak akan berlaku untuk akun V3.1.", save); return; }
+            await save();
         }
 
         window.handleDeleteUser = function() {
@@ -3474,18 +3492,14 @@
         function initPWA() {
             const iconUrl = "https://lh3.googleusercontent.com/d/11QYhvku5Yd10Al2SGgWLyxXn1AFZp5gx";
             const manifestData = {
-                "name": "E Crew Attendance System", "short_name": "E-Crew", "start_url": "./", "display": "standalone", "background_color": "#0f172a", "theme_color": "#0f172a",
+                "name": "E Crew Attendance System", "short_name": "E-Crew", "start_url": "./test-v31.html.html", "display": "standalone", "background_color": "#0f172a", "theme_color": "#0f172a",
                 "icons": [ { "src": iconUrl, "sizes": "192x192", "type": "image/png", "purpose": "any" }, { "src": iconUrl, "sizes": "512x512", "type": "image/png", "purpose": "any" }, { "src": iconUrl, "sizes": "192x192", "type": "image/png", "purpose": "maskable" } ]
             };
             const manifestBlob = new Blob([JSON.stringify(manifestData)], {type: 'application/json'});
             const manifestLink = document.getElementById('pwa-manifest');
             if (manifestLink) manifestLink.href = URL.createObjectURL(manifestBlob);
             
-            if ('serviceWorker' in navigator) {
-                const swCode = `self.addEventListener('install', (e) => { self.skipWaiting(); }); self.addEventListener('activate', (e) => { e.waitUntil(clients.claim()); }); self.addEventListener('fetch', (e) => { if (e.request.mode === 'navigate') { e.respondWith(fetch(e.request).catch(() => caches.match(e.request))); } });`;
-                const swBlob = new Blob([swCode], {type: 'application/javascript'});
-                navigator.serviceWorker.register(URL.createObjectURL(swBlob)).then(registration => { registration.update(); }).catch(console.warn);
-            }
+            // Test page: do not register a service worker over the production app.
         }
 
         window.addEventListener('beforeinstallprompt', (e) => {
@@ -3530,4 +3544,3 @@
     </script>
 </body>
 </html>
-```
