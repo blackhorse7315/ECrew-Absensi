@@ -92,7 +92,7 @@
                         </button>
                     </div>
                 </div>
-                <div id="login-error" class="hidden-element text-center py-2 bg-red-50 text-red-500 text-[10px] font-bold rounded-xl border border-red-100 px-2">
+                <div id="login-error" role="alert" aria-live="polite" class="hidden-element text-center py-2 bg-red-50 text-red-500 text-[10px] font-bold rounded-xl border border-red-100 px-2">
                     Username atau password salah!
                 </div>
                 
@@ -1288,9 +1288,17 @@
 
         window.handleLogin = async function() {
             const btn=document.getElementById('btn-login'), errorBox=document.getElementById('login-error');
-            if(btn.disabled) return; btn.disabled=true; errorBox.classList.add('hidden-element');
+            if (btn.disabled) return;
+            const username = document.getElementById('login-username').value.trim(), password = document.getElementById('login-password').value;
+            if (!username || !password) { errorBox.textContent='Masukkan username dan password.'; errorBox.classList.remove('hidden-element'); return; }
+            btn.disabled=true; btn.setAttribute('aria-busy','true'); errorBox.classList.add('hidden-element');
+            document.getElementById('login-spinner').classList.remove('hidden-element');
+            document.getElementById('login-text').textContent='SEDANG LOGIN...';
+            const slowTimer = setTimeout(()=>{ document.getElementById('login-text').textContent='MENUNGGU SERVER...'; }, 12000);
             try {
-                const claims=await window.fbLogin(document.getElementById('login-username').value,document.getElementById('login-password').value);
+                if (typeof window.fbLogin !== 'function') throw Object.assign(Error('Firebase belum siap'), {code:'app/not-ready'});
+                const claims=await window.fbLogin(username,password);
+                document.getElementById('login-text').textContent='MEMUAT PROFIL...';
                 const role=claims.attendanceRole;
                 if(!['admin','news_admin','user'].includes(role)) throw Error('Akses belum dimigrasi');
                 const base=['artifacts',window.fbAppId,'public','data'];
@@ -1302,8 +1310,14 @@
                 const col=window.fbCollection(window.fbDb,...base,role==='admin'?'users':'directory');
                 if(role!=='news_admin') trackPostListener(col,snap=>{users=snap.docs.map(d=>d.data()); if(currentUser?.role==='user'){users=users.filter(u=>u.id!=currentUser.id); users.push(currentUser);} if(currentUser){updateUI();checkBirthdays();if(role==='admin'){renderUserList();updateAdminUserDatalist();}}});
                 initPostLoginSync(); showView(role==='user'?'user':'admin');
-            } catch(err){ console.error(err); currentUser=null; await window.fbLogout().catch(()=>{}); errorBox.textContent='Login gagal. Periksa username/password atau hubungi admin untuk migrasi akun.'; errorBox.classList.remove('hidden-element'); }
-            finally {btn.disabled=false; document.getElementById('login-password').value='';}
+            } catch(err){
+                console.error('Login:',err); currentUser=null;
+                if (typeof window.fbLogout === 'function') await window.fbLogout().catch(()=>{});
+                postListeners.forEach(stop=>{try{stop();}catch(e){}}); postListeners=[]; stopLogScope(); isPostLoginSyncActive=false;
+                const messages={'auth/user-disabled':'Akun dinonaktifkan. Hubungi Admin.','auth/invalid-credential':'Username atau password tidak sesuai. Gunakan password V3.1.','auth/wrong-password':'Password tidak sesuai.','auth/user-not-found':'Akun tidak ditemukan.','auth/network-request-failed':'Koneksi ke Firebase gagal. Periksa internet.','auth/too-many-requests':'Terlalu banyak percobaan. Tunggu sebelum mencoba kembali.','permission-denied':'Login berhasil, tetapi akses profil ditolak. Hubungi Admin.','app/not-ready':'Server belum siap. Muat ulang halaman dan coba lagi.'};
+                errorBox.textContent=messages[err.code] || (err.message==='Username tidak valid'?'Format username tidak valid.':'Login gagal. Coba lagi atau hubungi Admin.');
+                errorBox.classList.remove('hidden-element');
+            } finally {clearTimeout(slowTimer); btn.disabled=false; btn.removeAttribute('aria-busy'); document.getElementById('login-spinner').classList.add('hidden-element'); document.getElementById('login-text').textContent='LOG IN'; document.getElementById('login-password').value='';}
         };
         window.handleLogout = function() {
             clearMedia(); users=[]; window.fbLogout().catch(console.error);
@@ -3541,7 +3555,11 @@
             }
         });
 
-        window.onload = () => { initPWA(); updateClock(); initRealtimeSync(); };
+        document.addEventListener('DOMContentLoaded', () => {
+            try { updateClock(); } catch(e) { console.warn(e); }
+            try { initPWA(); } catch(e) { console.warn(e); }
+            initRealtimeSync();
+        }, {once:true});
     </script>
 </body>
 </html>
