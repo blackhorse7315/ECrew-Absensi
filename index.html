@@ -955,7 +955,7 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
         import { initializeAuth, signInWithEmailAndPassword, signOut, updatePassword, inMemoryPersistence } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-        import { getFirestore, getDoc, doc, setDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, getDoc, getDocFromServer, doc, setDoc, deleteDoc, onSnapshot, collection, query, where, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getStorage, ref, uploadBytes, getBlob } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
         import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-functions.js";
         const appId = 'ecrew-absensi-183ac';
@@ -984,6 +984,7 @@
         window.fbGetDocs = getDocs;
         const storage = getStorage(app), fn = getFunctions(app, 'asia-southeast2');
         window.fbGetDoc = getDoc;
+        window.fbGetDocFromServer = getDocFromServer;
         window.fbLogin = async (username, password) => {
             const u = username.trim().toLowerCase();
             let key;
@@ -1107,10 +1108,21 @@
             const db = window.fbDb;
             const appId = window.fbAppId;
             try {
-                if (action === "saveUser" || action === "bulkSaveUsers") {
-                    for(const u of (action==='saveUser'?[payload]:payload)) {
-                        const data={...u}; data.profilePic=await window.fbUpload(data.profilePic,'directory');
-                        await window.fbAccount('save',data); delete u.password; u.profilePic=data.profilePic;
+                if (action === "saveUser" || action === "bulkSaveUsers" || action === "savePersonalLink") {
+                    for(const u of (action==='bulkSaveUsers'?payload:[payload])) {
+                        const data={};
+                        const ref=window.fbDoc(db,'artifacts',appId,'public','data','users',String(u.id));
+                        const snap=await window.fbGetDocFromServer(ref);
+                        const old=snap.exists()?snap.data():{};
+                        for(const k of ['id','name','dob','rank','jabatan','divisi','email','username','profilePic','signature','cvLink','cvMenuName']) {
+                            const value=Object.prototype.hasOwnProperty.call(u,k)?u[k]:old[k]; if(value!==undefined)data[k]=value;
+                        }
+                        if(action==='savePersonalLink') { if(!snap.exists())throw Error('Karyawan tidak ditemukan'); }
+                        else if(u.password) {data.password=u.password;data.passwordIntent='explicit';}
+                        if(action==='savePersonalLink')data.linkIntent='explicit';
+                        data.profilePic=await window.fbUpload(data.profilePic,'directory');
+                        await window.fbAccount('save',data); delete u.password;
+                        if(action==='savePersonalLink') { const verified=await window.fbGetDocFromServer(ref); if((verified.data()?.cvLink||'')!==(u.cvLink||''))throw Error('Link belum tersimpan di server'); }
                     }
                 } else if (action === "saveLog") {
                     if(!payload) throw Error('Tidak ada sesi');
@@ -1310,10 +1322,10 @@
                 if(role==='user') {
                     const snap=await bounded(window.fbGetDoc(window.fbDoc(window.fbDb,...base,'users',String(claims.attendanceId))),20000);
                     if(!snap.exists()) throw Error('Profil tidak ditemukan');
-                    currentUser={...snap.data(),role:'user'};
+                    const {password:legacyPassword,...profile}=snap.data(); currentUser={...profile,role:'user'};
                 } else currentUser={id:claims.attendanceId,role,name:role==='admin'?'Administrator':'Admin Berita & Info'};
                 const col=window.fbCollection(window.fbDb,...base,role==='admin'?'users':'directory');
-                if(role!=='news_admin') trackPostListener(col,snap=>{users=snap.docs.map(d=>d.data()); if(currentUser?.role==='user'){users=users.filter(u=>u.id!=currentUser.id); users.push(currentUser);} if(currentUser){updateUI();checkBirthdays();if(role==='admin'){renderUserList();updateAdminUserDatalist();}}});
+                if(role!=='news_admin') trackPostListener(col,snap=>{users=snap.docs.map(d=>{const {password,...profile}=d.data();return profile;}); if(currentUser?.role==='user'){users=users.filter(u=>u.id!=currentUser.id); users.push(currentUser);} if(currentUser){updateUI();checkBirthdays();if(role==='admin'){renderUserList();updateAdminUserDatalist();renderAdminLinkList();}}});
                 initPostLoginSync(); showView(role==='user'?'user':'admin');
             } catch(err){
                 console.error('Login:',err); currentUser=null;
@@ -2499,7 +2511,7 @@
                 email, username: user, password: pass, profilePic: profilePicBase64, signature: signatureUrl
             };
             
-            if (pass && pass.length < 6) { showCustomAlert("Password minimal 6 karakter."); return; }
+            if (pass && pass.length < 12) { showCustomAlert("Password minimal 12 karakter."); return; }
             const save = async () => {
                 if (!pass) delete data.password;
                 if ((await callCloud("saveUser", data)).status !== "success") return;
@@ -3469,8 +3481,8 @@
             if (!userId || !url) { showCustomAlert("Pilih user dan masukkan link URL!"); return; }
             const userIndex = users.findIndex(u => u.id == userId);
             if (userIndex !== -1) {
-                users[userIndex].cvLink = url; users[userIndex].cvMenuName = menuName;
-                const res = await callCloud("saveUser", users[userIndex]);
+                const res = await callCloud("savePersonalLink", {id:users[userIndex].id,cvLink:url.trim(),cvMenuName:menuName});
+                if(res.status==='success'){ Object.assign(users[userIndex],{cvLink:url.trim(),cvMenuName:menuName}); }
                 if (res.status === "success") {
                     document.getElementById('link-url-input').value = "";
                     document.getElementById('success-msg').textContent = "Link berhasil disimpan ke server.";
@@ -3501,8 +3513,9 @@
             askConfirm("Hapus link personal untuk user ini?", async () => {
                 const userIndex = users.findIndex(u => u.id == id);
                 if (userIndex !== -1) {
-                    delete users[userIndex].cvLink; delete users[userIndex].cvMenuName;
-                    await callCloud("saveUser", users[userIndex]);
+                    const res=await callCloud("savePersonalLink", {id:users[userIndex].id,cvLink:'',cvMenuName:''});
+                    if(res.status!=='success')return;
+                    Object.assign(users[userIndex],{cvLink:'',cvMenuName:''});
                     renderAdminLinkList();
                 }
             });
