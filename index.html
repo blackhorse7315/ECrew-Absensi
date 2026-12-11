@@ -92,6 +92,7 @@
                         </button>
                     </div>
                 </div>
+                <div class="text-right"><button type="button" onclick="document.getElementById('forgot-panel').classList.remove('hidden-element');document.getElementById('forgot-email').focus()" class="text-xs font-bold text-blue-600">Forgot Password?</button></div>
                 <div id="login-error" role="alert" aria-live="polite" class="hidden-element text-center py-2 bg-red-50 text-red-500 text-[10px] font-bold rounded-xl border border-red-100 px-2">
                     Username atau password salah!
                 </div>
@@ -102,6 +103,15 @@
                     <span id="login-text">MEMUAT SERVER...</span>
                 </button>
                 
+            </form>
+            <form id="forgot-panel" class="hidden-element mt-5 space-y-3 border-t border-slate-200 pt-4" onsubmit="event.preventDefault();window.requestAttendanceReset()">
+                <h2 class="text-lg font-black text-slate-800">Reset Password</h2>
+                <p class="text-xs text-slate-500">Masukkan email yang terdaftar. Jika akun memenuhi syarat, link reset akan dikirim ke email tersebut.</p>
+                <label for="forgot-email" class="text-xs font-bold text-slate-600">Registered Email</label>
+                <input id="forgot-email" type="email" required maxlength="254" autocomplete="email" placeholder="Email terdaftar" class="w-full p-3 bg-white border border-slate-200 rounded-xl text-sm">
+                <p id="forgot-status" role="status" aria-live="polite" class="text-xs text-slate-600"></p>
+                <button id="forgot-send" type="submit" class="w-full py-3 bg-blue-600 text-white rounded-xl font-bold">SEND RESET LINK</button>
+                <button type="button" onclick="document.getElementById('forgot-panel').classList.add('hidden-element')" class="w-full text-xs font-bold text-slate-500">Kembali ke Login</button>
             </form>
             <p class="text-center text-[9px] text-slate-400 mt-8 font-medium italic">Powered by SkyOps Solution v3.1</p>
         </div>
@@ -1000,6 +1010,16 @@
         };
         window.fbLogout = () => signOut(auth);
         window.fbChangePassword = p => updatePassword(auth.currentUser,p);
+        window.requestAttendanceReset = async () => {
+            const input=document.getElementById('forgot-email'),btn=document.getElementById('forgot-send'),status=document.getElementById('forgot-status');
+            if(btn.disabled||!input.reportValidity())return;
+            btn.disabled=true;btn.textContent='MENGIRIM...';status.textContent='';
+            try{
+                await httpsCallable(fn,'attendanceResetPassword',{timeout:65000})({email:input.value.trim()});
+                status.textContent='Jika email terdaftar dan memenuhi syarat, link reset akan dikirim. Periksa inbox atau spam. Tunggu 5 menit sebelum mencoba lagi.';
+            }catch(e){status.textContent='Layanan reset belum tersedia atau koneksi bermasalah. Silakan coba lagi nanti.';}
+            finally{btn.disabled=false;btn.textContent='SEND RESET LINK';}
+        };
         window.fbAccount = (action,data) => httpsCallable(fn,'attendanceAccount')({action,data});
         window.fbUpload = async (value, folder) => {
             if (typeof value !== 'string' || !value.startsWith('data:image/')) return value ?? null;
